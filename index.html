@@ -166,7 +166,7 @@ canvas{display:block;}
   <div style="font-size:11px;color:#0d2030;letter-spacing:2px;margin-top:8px;">ESC = Maus freigeben</div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.min.js"></script>
+<script src="three.min.js"></script>
 <script>
 (function(){
 const THREE = window.THREE;
@@ -702,8 +702,12 @@ document.getElementById('pause').addEventListener('click',()=>{
 document.getElementById('start-btn').addEventListener('click',()=>{
   document.getElementById('start').style.display='none';
   started=true; updateHUD();
-  // Show click-to-lock screen
-  document.getElementById('click2lock').style.display='flex';
+  renderer.domElement.requestPointerLock();
+});
+
+// Fallback: click anywhere on canvas also locks
+renderer.domElement.addEventListener('click',()=>{
+  if(started&&!shopOpen) renderer.domElement.requestPointerLock();
 });
 
 document.getElementById('click2lock').addEventListener('click',()=>{
