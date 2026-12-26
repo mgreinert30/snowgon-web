@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SNOWGON – Web Prototype</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0e1a; font-family: 'Segoe UI', sans-serif; overflow: hidden; }
+  canvas { display: block; }
+
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 20px;
+    background: linear-gradient(to bottom, rgba(10,14,26,0.95), transparent);
+    pointer-events: none; z-index: 10;
+  }
+  .hud-block { text-align: center; }
+  .hud-label { font-size: 10px; color: #4a6fa5; letter-spacing: 2px; text-transform: uppercase; }
+  .hud-value { font-size: 22px; font-weight: 700; color: #fff; }
+  .hud-value.money { color: #f5c518; }
+  .hud-value.snow  { color: #7ecfff; }
+  .hud-value.level { color: #00e5b8; }
+
+  #xp-bar-wrap {
+    position: fixed; bottom: 60px; left: 50%; transform: translateX(-50%);
+    width: 320px; z-index: 10; pointer-events: none;
+  }
+  #xp-label { text-align: center; font-size: 11px; color: #4a6fa5; margin-bottom: 4px; letter-spacing: 1px; }
+  #xp-bar-bg { height: 6px; background: #1a2340; border-radius: 3px; }
+  #xp-bar    { height: 6px; background: linear-gradient(to right, #00e5b8, #00b8ff); border-radius: 3px; width: 0%; transition: width 0.4s ease; }
+
+  #controls {
+    position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; color: #2a3a5a; letter-spacing: 1px; z-index: 10; pointer-events: none;
+  }
+
+  #sell-prompt {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    background: rgba(0,229,184,0.15); border: 1px solid #00e5b8;
+    color: #00e5b8; padding: 10px 24px; border-radius: 6px;
+    font-size: 14px; letter-spacing: 1px; display: none; z-index: 20; pointer-events: none;
+  }
+
+  #levelup-flash {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,229,184,0.08); display: none; z-index: 30; pointer-events: none;
+  }
+  #levelup-text {
+    position: fixed; top: 40%; left: 50%; transform: translateX(-50%);
+    font-size: 36px; font-weight: 900; color: #00e5b8;
+    text-shadow: 0 0 40px #00e5b8; letter-spacing: 4px;
+    display: none; z-index: 31; pointer-events: none;
+  }
+
+  #start-screen {
+    position: fixed; inset: 0; background: #0a0e1a;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 100;
+  }
+  #start-screen h1 {
+    font-size: 64px; font-weight: 900; letter-spacing: 8px;
+    background: linear-gradient(135deg, #fff 30%, #00e5b8);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    margin-bottom: 8px;
+  }
+  #start-screen p { color: #4a6fa5; font-size: 14px; letter-spacing: 2px; margin-bottom: 48px; }
+  #start-btn {
+    padding: 16px 48px; background: #00e5b8; border: none; border-radius: 4px;
+    font-size: 16px; font-weight: 700; letter-spacing: 3px; color: #0a0e1a;
+    cursor: pointer; transition: all 0.2s;
+  }
+  #start-btn:hover { background: #00ffd0; transform: scale(1.04); }
+  .sub { font-size: 12px; color: #2a3a5a; margin-top: 20px; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+
+<!-- Start Screen -->
+<div id="start-screen">
+  <h1>SNOWGON</h1>
+  <p>FROM SHOVEL TO EMPIRE</p>
+  <button id="start-btn">SPIELEN</button>
+  <div class="sub">WASD / Pfeiltasten = Bewegen &nbsp;|&nbsp; LEERTASTE = Schnee räumen &nbsp;|&nbsp; E = Verkaufen</div>
+</div>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-block">
+    <div class="hud-label">Geld</div>
+    <div class="hud-value money" id="hud-money">€ 0</div>
+  </div>
+  <div class="hud-block">
+    <div class="hud-label">Level</div>
+    <div class="hud-value level" id="hud-level">1</div>
+  </div>
+  <div class="hud-block">
+    <div class="hud-label">Schnee</div>
+    <div class="hud-value snow" id="hud-snow">0.0 / 10 m³</div>
+  </div>
+</div>
+
+<div id="xp-bar-wrap">
+  <div id="xp-label">0 m³ bis Level 2</div>
+  <div id="xp-bar-bg"><div id="xp-bar"></div></div>
+</div>
+
+<div id="sell-prompt">[E] Verkaufen</div>
+<div id="controls">WASD = Bewegen &nbsp;|&nbsp; LEERTASTE = Schnee räumen &nbsp;|&nbsp; E = Verkaufen</div>
+<div id="levelup-flash"></div>
+<div id="levelup-text"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ─── Game State ──────────────────────────────────────────────────────────────
+const GRID = 60, CELL = 1.0;
+const heights = new Float32Array(GRID * GRID).fill(1.0);
+const SHOVEL_R = 2, SHOVEL_STR = 0.08;
+
+let money = 0, xp = 0, level = 1, snowInv = 0;
+const maxInv = 10;
+const XP_THRESHOLDS = [0, 5, 20, 80, 250, 800, 2500, 8000, 25000, 50000];
+const SNOW_PRICE = 5;
+
+// ─── Three.js Setup ──────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0e1a);
+scene.fog = new THREE.Fog(0x0a0e1a, 40, 80);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+
+// ─── Lights ──────────────────────────────────────────────────────────────────
+const ambient = new THREE.AmbientLight(0x334466, 1.2);
+scene.add(ambient);
+
+const sun = new THREE.DirectionalLight(0xddeeff, 2.5);
+sun.position.set(20, 40, 15);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 120;
+sun.shadow.camera.left = -50; sun.shadow.camera.right = 50;
+sun.shadow.camera.top = 50;  sun.shadow.camera.bottom = -50;
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0x334488, 0.6);
+fill.position.set(-10, 10, -10);
+scene.add(fill);
+
+// ─── Snow Mesh ───────────────────────────────────────────────────────────────
+const geo = new THREE.PlaneGeometry(GRID * CELL, GRID * CELL, GRID - 1, GRID - 1);
+geo.rotateX(-Math.PI / 2);
+
+const snowMat = new THREE.MeshStandardMaterial({
+  color: 0xd4eeff, roughness: 0.9, metalness: 0.0,
+  envMapIntensity: 0.3,
+});
+const snowMesh = new THREE.Mesh(geo, snowMat);
+snowMesh.receiveShadow = true;
+scene.add(snowMesh);
+
+function rebuildMesh() {
+  const pos = geo.attributes.position;
+  for (let z = 0; z < GRID; z++)
+    for (let x = 0; x < GRID; x++) {
+      const idx = z * GRID + x;
+      pos.setY(idx, heights[idx] * 0.6);
+    }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+rebuildMesh();
+
+// ─── Ground (bare asphalt below snow) ────────────────────────────────────────
+const groundGeo = new THREE.PlaneGeometry(GRID * CELL, GRID * CELL);
+groundGeo.rotateX(-Math.PI / 2);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x1a1f2e, roughness: 0.95 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.position.y = -0.05;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ─── Sale Station ────────────────────────────────────────────────────────────
+const stationGeo = new THREE.BoxGeometry(3, 2, 3);
+const stationMat = new THREE.MeshStandardMaterial({ color: 0x00e5b8, roughness: 0.4, metalness: 0.3 });
+const station = new THREE.Mesh(stationGeo, stationMat);
+station.position.set(GRID * CELL / 2 - 5, 1, GRID * CELL / 2 - 5);
+station.castShadow = true;
+scene.add(station);
+
+// Station glow
+const stationLight = new THREE.PointLight(0x00e5b8, 2, 10);
+stationLight.position.copy(station.position).add(new THREE.Vector3(0, 3, 0));
+scene.add(stationLight);
+
+// Station label
+const spriteCanvas = document.createElement('canvas');
+spriteCanvas.width = 256; spriteCanvas.height = 64;
+const ctx = spriteCanvas.getContext('2d');
+ctx.fillStyle = '#00e5b8'; ctx.font = 'bold 28px Segoe UI';
+ctx.textAlign = 'center'; ctx.fillText('VERKAUFEN [E]', 128, 42);
+const spriteTex = new THREE.CanvasTexture(spriteCanvas);
+const spriteMat = new THREE.SpriteMaterial({ map: spriteTex, transparent: true });
+const sprite = new THREE.Sprite(spriteMat);
+sprite.scale.set(4, 1, 1);
+sprite.position.copy(station.position).add(new THREE.Vector3(0, 2.5, 0));
+scene.add(sprite);
+
+// ─── Player ──────────────────────────────────────────────────────────────────
+const playerGeo = new THREE.CapsuleGeometry(0.4, 1.0, 4, 8);
+const playerMat = new THREE.MeshStandardMaterial({ color: 0x3a7bd5, roughness: 0.6 });
+const player = new THREE.Mesh(playerGeo, playerMat);
+player.castShadow = true;
+player.position.set(0, 1.0, 0);
+scene.add(player);
+
+// Shovel (simple visual)
+const shovelGeo = new THREE.BoxGeometry(0.08, 1.0, 0.08);
+const shovelMat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.9 });
+const shovel = new THREE.Mesh(shovelGeo, shovelMat);
+shovel.position.set(0.55, 0.0, 0.3);
+player.add(shovel);
+
+const shovelHeadGeo = new THREE.BoxGeometry(0.5, 0.04, 0.4);
+const shovelHeadMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, roughness: 0.5, metalness: 0.6 });
+const shovelHead = new THREE.Mesh(shovelHeadGeo, shovelHeadMat);
+shovelHead.position.set(0.0, -0.52, 0.2);
+shovel.add(shovelHead);
+
+// ─── Shovel Effect Particles ─────────────────────────────────────────────────
+const particles = [];
+function spawnParticle(x, y, z) {
+  const geo = new THREE.SphereGeometry(0.06, 4, 4);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xd4eeff });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  particles.push({
+    mesh, life: 1.0,
+    vx: (Math.random() - 0.5) * 3,
+    vy: 1.5 + Math.random() * 2,
+    vz: (Math.random() - 0.5) * 3,
+  });
+}
+
+// ─── Input ───────────────────────────────────────────────────────────────────
+const keys = {};
+document.addEventListener('keydown', e => { keys[e.code] = true; });
+document.addEventListener('keyup',   e => { keys[e.code] = false; });
+
+// ─── Economy ─────────────────────────────────────────────────────────────────
+function getXPThreshold(lvl) { return lvl < XP_THRESHOLDS.length ? XP_THRESHOLDS[lvl] : Infinity; }
+function getLevelProgress() {
+  const from = XP_THRESHOLDS[level - 1] ?? 0;
+  const to   = XP_THRESHOLDS[level] ?? from + 1;
+  return Math.min(1, (xp - from) / (to - from));
+}
+
+function addSnow(amount) {
+  const space = maxInv - snowInv;
+  const taken = Math.min(amount, space);
+  if (taken <= 0) return;
+  snowInv += taken;
+  xp += taken;
+  updateHUD();
+  checkLevel();
+}
+
+function checkLevel() {
+  const next = getXPThreshold(level);
+  if (xp >= next && level < 10) {
+    level++;
+    showLevelUp();
+  }
+}
+
+function sellSnow() {
+  if (snowInv < 0.01) return;
+  money += snowInv * SNOW_PRICE;
+  snowInv = 0;
+  updateHUD();
+  flashSell();
+}
+
+function updateHUD() {
+  document.getElementById('hud-money').textContent = `€ ${Math.floor(money).toLocaleString('de-DE')}`;
+  document.getElementById('hud-snow').textContent  = `${snowInv.toFixed(1)} / ${maxInv} m³`;
+  document.getElementById('hud-level').textContent = level;
+  document.getElementById('xp-bar').style.width    = (getLevelProgress() * 100) + '%';
+
+  const toNext = getXPThreshold(level) - xp;
+  const lbl = level < 10
+    ? `${toNext.toFixed(1)} m³ bis Level ${level + 1}`
+    : 'MAX LEVEL';
+  document.getElementById('xp-label').textContent = lbl;
+}
+
+function showLevelUp() {
+  const el = document.getElementById('levelup-text');
+  const fl = document.getElementById('levelup-flash');
+  el.textContent = `LEVEL UP → ${level}!`;
+  el.style.display = 'block'; fl.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; fl.style.display = 'none'; }, 2200);
+}
+
+function flashSell() {
+  const fl = document.getElementById('levelup-flash');
+  fl.style.background = 'rgba(245,197,24,0.07)';
+  fl.style.display = 'block';
+  setTimeout(() => { fl.style.display = 'none'; fl.style.background = 'rgba(0,229,184,0.08)'; }, 400);
+}
+
+// ─── Snow Height Helpers ──────────────────────────────────────────────────────
+const halfG = (GRID - 1) * CELL * 0.5;
+function worldToGrid(wx, wz) {
+  return {
+    gx: Math.round((wx + halfG) / CELL),
+    gz: Math.round((wz + halfG) / CELL),
+  };
+}
+
+function getHeightAtWorld(wx, wz) {
+  const { gx, gz } = worldToGrid(wx, wz);
+  if (gx < 0 || gx >= GRID || gz < 0 || gz >= GRID) return 0;
+  return heights[gz * GRID + gx] * 0.6;
+}
+
+// ─── Shovel Action ───────────────────────────────────────────────────────────
+let digging = false;
+let digCooldown = 0;
+
+function digSnow(dt) {
+  if (digCooldown > 0) { digCooldown -= dt; return; }
+  const { gx, gz } = worldToGrid(player.position.x, player.position.z);
+  let removed = 0;
+  let count = 0;
+  for (let dz = -SHOVEL_R; dz <= SHOVEL_R; dz++)
+    for (let dx = -SHOVEL_R; dx <= SHOVEL_R; dx++) {
+      if (dx * dx + dz * dz > SHOVEL_R * SHOVEL_R) continue;
+      const nx = gx + dx, nz = gz + dz;
+      if (nx < 0 || nx >= GRID || nz < 0 || nz >= GRID) continue;
+      const idx = nz * GRID + nx;
+      if (heights[idx] > 0.01) {
+        const take = Math.min(heights[idx], SHOVEL_STR);
+        heights[idx] -= take;
+        removed += take;
+        count++;
+        if (Math.random() < 0.08)
+          spawnParticle(
+            nx * CELL - halfG,
+            heights[idx] * 0.6 + 0.3,
+            nz * CELL - halfG
+          );
+      }
+    }
+  if (removed > 0) {
+    rebuildMesh();
+    addSnow(removed * 0.3);
+    // Shovel animation
+    shovel.rotation.z = Math.PI * 0.25;
+    setTimeout(() => { shovel.rotation.z = 0; }, 150);
+  }
+  digCooldown = 0.12;
+}
+
+// ─── Main Loop ───────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+let nearStation = false;
+
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  // Movement
+  const speed = 6.5;
+  const moveDir = new THREE.Vector3();
+  if (keys['KeyW'] || keys['ArrowUp'])    moveDir.z -= 1;
+  if (keys['KeyS'] || keys['ArrowDown'])  moveDir.z += 1;
+  if (keys['KeyA'] || keys['ArrowLeft'])  moveDir.x -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) moveDir.x += 1;
+  if (moveDir.lengthSq() > 0) {
+    moveDir.normalize();
+    player.position.x += moveDir.x * speed * dt;
+    player.position.z += moveDir.z * speed * dt;
+
+    // Face direction
+    player.rotation.y = Math.atan2(moveDir.x, moveDir.z);
+
+    // Clamp to grid
+    const lim = halfG - 1;
+    player.position.x = Math.max(-lim, Math.min(lim, player.position.x));
+    player.position.z = Math.max(-lim, Math.min(lim, player.position.z));
+  }
+
+  // Snap player to snow surface
+  const sh = getHeightAtWorld(player.position.x, player.position.z);
+  player.position.y = sh + 0.9;
+
+  // Digging
+  if (keys['Space']) digSnow(dt);
+  else digCooldown = 0;
+
+  // Near station?
+  const dist = player.position.distanceTo(station.position);
+  nearStation = dist < 4;
+  document.getElementById('sell-prompt').style.display = nearStation ? 'block' : 'none';
+
+  // Sell
+  if (nearStation && keys['KeyE']) sellSnow();
+
+  // Particle update
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt * 1.8;
+    p.vy -= 9.8 * dt;
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y += p.vy * dt;
+    p.mesh.position.z += p.vz * dt;
+    p.mesh.material.opacity = p.life;
+    p.mesh.material.transparent = true;
+    if (p.life <= 0) { scene.remove(p.mesh); particles.splice(i, 1); }
+  }
+
+  // Station pulse
+  stationLight.intensity = 1.5 + Math.sin(Date.now() * 0.003) * 0.5;
+
+  // Camera follow (third-person)
+  const camOffset = new THREE.Vector3(0, 10, 14);
+  const target = player.position.clone().add(camOffset);
+  camera.position.lerp(target, 0.08);
+  camera.lookAt(player.position.clone().add(new THREE.Vector3(0, 0.5, 0)));
+
+  renderer.render(scene, camera);
+}
+
+// ─── Start ───────────────────────────────────────────────────────────────────
+document.getElementById('start-btn').onclick = () => {
+  document.getElementById('start-screen').style.display = 'none';
+  clock.start();
+  updateHUD();
+  loop();
+};
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
